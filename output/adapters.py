@@ -42,17 +42,29 @@ def enrich_signal(signal: dict, emitted_at: str | None = None) -> dict:
     return enriched
 
 
-def output_signals(signals: list[dict], mode: str, file_path: str = None):
+def _result_record(signal_id: str, mode: str, status: str, error: str | None = None) -> dict:
+    return {"signal_id": signal_id, "mode": mode, "status": status, "error": error}
+
+
+def output_signals(signals: list[dict], mode: str, file_path: str = None) -> list[dict]:
+    results: list[dict] = []
     if mode == "silent":
-        # Silent mode intentionally preserves the historical no-audit/no-output behavior.
-        return
-    for s in signals:
-        enriched = enrich_signal(s)
+        # Silent mode intentionally preserves the historical no-output behavior.
+        for signal in signals:
+            enriched = enrich_signal(signal)
+            results.append(_result_record(enriched["signal_id"], mode, "skipped"))
+        return results
+
+    for signal in signals:
+        enriched = enrich_signal(signal)
+        signal_id = enriched["signal_id"]
         if mode == "stdout":
             line = json.dumps(enriched, ensure_ascii=False)
             print(line, flush=True)
+            results.append(_result_record(signal_id, mode, "sent"))
         elif mode == "file":
-            if not _remember_signal_id(enriched["signal_id"]):
+            if not _remember_signal_id(signal_id):
+                results.append(_result_record(signal_id, mode, "deduped"))
                 continue
             try:
                 directory = os.path.dirname(os.path.abspath(file_path))
@@ -61,5 +73,10 @@ def output_signals(signals: list[dict], mode: str, file_path: str = None):
                 line = json.dumps(enriched, ensure_ascii=False)
                 with open(file_path, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
+                results.append(_result_record(signal_id, mode, "sent"))
             except Exception as e:
                 logger.error("写入信号文件失败: %s", e)
+                results.append(_result_record(signal_id, mode, "failed", str(e)))
+        else:
+            results.append(_result_record(signal_id, mode, "failed", f"unsupported mode: {mode}"))
+    return results

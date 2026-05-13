@@ -33,10 +33,11 @@ def test_file_output_creates_directory_and_dedups_recent_ids(tmp_path):
     path = tmp_path / "nested" / "signals.jsonl"
     signal = make_signal(signal_id="fixed-id")
 
-    adapters.output_signals([signal, dict(signal)], "file", str(path))
+    results = adapters.output_signals([signal, dict(signal)], "file", str(path))
 
     lines = path.read_text(encoding="utf-8").splitlines()
 
+    assert [result["status"] for result in results] == ["sent", "deduped"]
     assert len(lines) == 1
     payload = json.loads(lines[0])
     assert payload["signal_id"] == "fixed-id"
@@ -44,8 +45,17 @@ def test_file_output_creates_directory_and_dedups_recent_ids(tmp_path):
 
 
 def test_stdout_output_keeps_json_signal_metadata(capsys):
-    adapters.output_signals([make_signal()], "stdout")
+    results = adapters.output_signals([make_signal()], "stdout")
     payload = json.loads(capsys.readouterr().out)
 
+    assert results[0]["status"] == "sent"
+    assert results[0]["mode"] == "stdout"
     assert "signal_id" in payload
     assert "emitted_at" in payload
+
+
+def test_silent_output_returns_skipped_result_without_output(capsys):
+    results = adapters.output_signals([make_signal(signal_id="silent-id")], "silent")
+
+    assert capsys.readouterr().out == ""
+    assert results == [{"signal_id": "silent-id", "mode": "silent", "status": "skipped", "error": None}]
