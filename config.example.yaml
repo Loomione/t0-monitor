@@ -81,6 +81,18 @@ output:
   mode: "file"
   file_path: "signals.jsonl"
 
+risk:
+  enabled: true
+  blocked_signal_types: []
+  min_score: 30
+  allowed_directions: ["long", "short"]
+  max_per_stock_per_day: 5
+  max_per_direction_per_day: 10
+
+state:
+  state_path: ".t0-monitor-state.json"
+  audit_path: "signals.audit.jsonl"
+
 # ═══════════ v3.0 新增配置 ═══════════
 
 scoring:

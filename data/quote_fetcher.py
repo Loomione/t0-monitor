@@ -4,8 +4,11 @@
 import logging
 import time
 import urllib.request
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_QUOTE_AGE_SECONDS = 10
 
 FIELD_MAP = {
     7: "outer_vol",
@@ -59,6 +62,8 @@ class QuoteFetcher:
                 quote = {
                     "code": code,
                     "name": parts[1],
+                    "source": "tencent",
+                    "fetched_at": datetime.now().isoformat(timespec="seconds"),
                     "price": float(parts[3]),
                     "prev_close": float(parts[4]),
                     "open": float(parts[5]),
@@ -101,3 +106,64 @@ class QuoteFetcher:
             if quote:
                 results.append(quote)
         return results
+
+
+def _quote_age_seconds(fetched_at, now: datetime) -> float | None:
+    if fetched_at is None:
+        return None
+    if isinstance(fetched_at, datetime):
+        return (now - fetched_at).total_seconds()
+    if isinstance(fetched_at, (int, float)) and not isinstance(fetched_at, bool):
+        return now.timestamp() - float(fetched_at)
+    if isinstance(fetched_at, str):
+        try:
+            parsed = datetime.fromisoformat(fetched_at)
+        except ValueError:
+            return float("inf")
+        if parsed.tzinfo is not None and now.tzinfo is None:
+            return now.timestamp() - parsed.timestamp()
+        return (now - parsed).total_seconds()
+    return float("inf")
+
+
+def validate_quote(quote: dict, config: dict | None = None, now: datetime | None = None) -> tuple[bool, str]:
+    if not isinstance(quote, dict):
+        return False, "quote must be a dict"
+    if not quote.get("code") or not quote.get("name"):
+        return False, "missing code or name"
+
+    for key in ("price", "prev_close", "open", "high", "low"):
+        value = quote.get(key)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            return False, f"invalid {key}"
+
+    price = float(quote["price"])
+    open_price = float(quote["open"])
+    high = float(quote["high"])
+    low = float(quote["low"])
+    if high < low:
+        return False, "high below low"
+    if high < max(price, open_price):
+        return False, "high below traded price"
+    if low > min(price, open_price):
+        return False, "low above traded price"
+
+    if now is None:
+        now = datetime.now()
+    monitor = (config or {}).get("monitor", {})
+    max_age = monitor.get("max_quote_age_seconds", DEFAULT_MAX_QUOTE_AGE_SECONDS)
+    age = _quote_age_seconds(quote.get("fetched_at"), now)
+    if age is not None and age > max_age:
+        return False, "stale quote"
+    return True, "ok"
+
+
+def filter_valid_quotes(quotes: list[dict], config: dict | None = None, now: datetime | None = None) -> list[dict]:
+    valid_quotes = []
+    for quote in quotes:
+        is_valid, reason = validate_quote(quote, config=config, now=now)
+        if is_valid:
+            valid_quotes.append(quote)
+        else:
+            logger.warning("丢弃无效行情 %s: %s", quote.get("code") if isinstance(quote, dict) else "?", reason)
+    return valid_quotes
