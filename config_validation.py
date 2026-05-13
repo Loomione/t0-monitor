@@ -120,6 +120,42 @@ def _validate_numeric_thresholds(config: Mapping) -> None:
                 _require_positive_number(section, key, section_name)
 
 
+def _validate_optional_list_of_strings(section: Mapping, key: str, path: str) -> None:
+    value = section.get(key)
+    if value is None:
+        return
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise ConfigValidationError(f"{path}.{key} 必须为字符串列表")
+    if not all(isinstance(item, str) for item in value):
+        raise ConfigValidationError(f"{path}.{key} 必须为字符串列表")
+
+
+def _validate_risk(config: Mapping) -> None:
+    risk = config.get("risk")
+    if risk is None:
+        return
+    if not isinstance(risk, Mapping):
+        raise ConfigValidationError("risk 必须为对象")
+    if "enabled" in risk and not isinstance(risk.get("enabled"), bool):
+        raise ConfigValidationError("risk.enabled 必须为布尔值")
+    _validate_optional_list_of_strings(risk, "blocked_signal_types", "risk")
+    _validate_optional_list_of_strings(risk, "allowed_directions", "risk")
+    for key in ("min_score", "max_per_stock_per_day", "max_per_direction_per_day"):
+        if key in risk:
+            _require_positive_number(risk, key, "risk")
+
+
+def _validate_state(config: Mapping) -> None:
+    state = config.get("state")
+    if state is None:
+        return
+    if not isinstance(state, Mapping):
+        raise ConfigValidationError("state 必须为对象")
+    for key in ("state_path", "audit_path"):
+        if key in state and not isinstance(state.get(key), str):
+            raise ConfigValidationError(f"state.{key} 必须为字符串")
+
+
 def validate_config(config: Mapping) -> Mapping:
     if not isinstance(config, Mapping):
         raise ConfigValidationError("配置文件必须为对象")
@@ -127,4 +163,6 @@ def validate_config(config: Mapping) -> Mapping:
     _validate_monitor(config)
     _validate_output(config)
     _validate_numeric_thresholds(config)
+    _validate_risk(config)
+    _validate_state(config)
     return config
