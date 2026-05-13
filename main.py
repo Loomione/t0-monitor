@@ -12,6 +12,8 @@ import time
 
 import yaml
 
+from config_validation import validate_config
+from data.quote_fetcher import filter_valid_quotes
 from engine.signal_engine import SignalEngine
 from output.adapters import output_signals
 from utils.trading_calendar import is_trading_hours, next_trading_session_start
@@ -33,7 +35,24 @@ def _handle_signal(signum, frame):
 
 def load_config(path: str = "config.yaml") -> dict:
     with open(path, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        return validate_config(yaml.safe_load(f))
+
+
+def run_monitor_cycle(engine: SignalEngine, config: dict, mode: str, file_path: str) -> int:
+    quotes = engine.fetcher.fetch_all()
+    if not quotes:
+        logger.warning("行情采集失败或为空，等待下次轮询")
+        return 0
+
+    valid_quotes = filter_valid_quotes(quotes, config=config)
+    if not valid_quotes:
+        logger.warning("无有效行情，跳过本轮信号计算")
+        return 0
+
+    signals = engine.process(valid_quotes)
+    if signals:
+        output_signals(signals, mode, file_path)
+    return len(signals)
 
 
 def main():
@@ -46,6 +65,7 @@ def main():
     mode = args.mode or config.get("output", {}).get("mode", "file")
     file_path = config.get("output", {}).get("file_path", "signals.jsonl")
     poll_interval = config.get("monitor", {}).get("poll_interval", 3)
+    max_consecutive_errors = config.get("monitor", {}).get("max_consecutive_errors", 5)
 
     engine = SignalEngine(config)
     status = engine.get_status()
@@ -77,11 +97,13 @@ def main():
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
 
+    consecutive_errors = 0
+
     while _running:
         loop_start = time.time()
 
         if not is_trading_hours(config=config):
-            next_start = next_trading_session_start()
+            next_start = next_trading_session_start(config=config)
             if next_start:
                 sleep_secs = (next_start - datetime.datetime.now()).total_seconds()
                 logger.info("非交易时段，休眠至 %s", next_start.strftime("%Y-%m-%d %H:%M:%S"))
@@ -92,15 +114,15 @@ def main():
             time.sleep(60)
             continue
 
-        quotes = engine.fetcher.fetch_all()
-        if not quotes:
-            logger.warning("行情采集失败或为空，等待下次轮询")
-            time.sleep(poll_interval)
-            continue
-
-        signals = engine.process(quotes)
-        if signals:
-            output_signals(signals, mode, file_path)
+        try:
+            run_monitor_cycle(engine, config, mode, file_path)
+            consecutive_errors = 0
+        except Exception as e:
+            consecutive_errors += 1
+            logger.exception("监控轮次异常 (%d/%d): %s", consecutive_errors, max_consecutive_errors, e)
+            if consecutive_errors >= max_consecutive_errors:
+                logger.error("连续异常达到上限，fail closed 退出")
+                break
 
         elapsed = time.time() - loop_start
         time.sleep(max(0, poll_interval - elapsed))

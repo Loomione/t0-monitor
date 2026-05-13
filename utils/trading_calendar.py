@@ -48,25 +48,30 @@ def is_trading_hours(
 
 def next_trading_session_start(
     now: Optional[datetime.datetime] = None,
+    config: Optional[dict] = None,
 ) -> Optional[datetime.datetime]:
     if now is None:
         now = datetime.datetime.now()
 
-    morning_start = (9, 30)
-    morning_end = (11, 30)
-    afternoon_start = (13, 0)
-    afternoon_end = (15, 0)
+    if config is None:
+        config = {}
+    th = config.get("monitor", {}).get("trading_hours", {})
+
+    morning_start = _parse_time(th.get("morning_start", "9:30"))
+    morning_end = _parse_time(th.get("morning_end", "11:30"))
+    afternoon_start = _parse_time(th.get("afternoon_start", "13:00"))
+    afternoon_end = _parse_time(th.get("afternoon_end", "15:00"))
 
     hm = (now.hour, now.minute)
 
     if hm < morning_start:
-        return now.replace(hour=9, minute=30, second=0, microsecond=0)
+        return now.replace(hour=morning_start[0], minute=morning_start[1], second=0, microsecond=0)
 
     if hm < morning_end:
         return None
 
     if hm < afternoon_start:
-        return now.replace(hour=13, minute=0, second=0, microsecond=0)
+        return now.replace(hour=afternoon_start[0], minute=afternoon_start[1], second=0, microsecond=0)
 
     if hm < afternoon_end:
         return None
@@ -75,4 +80,4 @@ def next_trading_session_start(
     while True:
         day += datetime.timedelta(days=1)
         if is_trading_day(day):
-            return datetime.datetime.combine(day, datetime.time(9, 30, 0))
+            return datetime.datetime.combine(day, datetime.time(morning_start[0], morning_start[1], 0))
