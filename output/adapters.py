@@ -3,19 +3,62 @@
 
 import json
 import logging
+import os
+from collections import deque
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
+
+_RECENT_SIGNAL_IDS = set()
+_RECENT_SIGNAL_ID_ORDER = deque(maxlen=2048)
+
+
+def _remember_signal_id(signal_id: str) -> bool:
+    if signal_id in _RECENT_SIGNAL_IDS:
+        return False
+    if len(_RECENT_SIGNAL_ID_ORDER) == _RECENT_SIGNAL_ID_ORDER.maxlen:
+        old_signal_id = _RECENT_SIGNAL_ID_ORDER.popleft()
+        _RECENT_SIGNAL_IDS.discard(old_signal_id)
+    _RECENT_SIGNAL_ID_ORDER.append(signal_id)
+    _RECENT_SIGNAL_IDS.add(signal_id)
+    return True
+
+
+def _stable_signal_id(signal: dict) -> str:
+    parts = [
+        str(signal.get("ts", "")),
+        str(signal.get("stock", "")),
+        str(signal.get("signal", "")),
+        str(signal.get("level", "")),
+        str(signal.get("price", "")),
+    ]
+    return "|".join(parts)
+
+
+def enrich_signal(signal: dict, emitted_at: str | None = None) -> dict:
+    enriched = dict(signal)
+    enriched.setdefault("signal_id", _stable_signal_id(enriched))
+    enriched.setdefault("emitted_at", emitted_at or datetime.now().isoformat(timespec="seconds"))
+    return enriched
 
 
 def output_signals(signals: list[dict], mode: str, file_path: str = None):
     if mode == "silent":
+        # Silent mode intentionally preserves the historical no-audit/no-output behavior.
         return
     for s in signals:
-        line = json.dumps(s, ensure_ascii=False)
+        enriched = enrich_signal(s)
         if mode == "stdout":
+            line = json.dumps(enriched, ensure_ascii=False)
             print(line, flush=True)
         elif mode == "file":
+            if not _remember_signal_id(enriched["signal_id"]):
+                continue
             try:
+                directory = os.path.dirname(os.path.abspath(file_path))
+                if directory:
+                    os.makedirs(directory, exist_ok=True)
+                line = json.dumps(enriched, ensure_ascii=False)
                 with open(file_path, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
             except Exception as e:
